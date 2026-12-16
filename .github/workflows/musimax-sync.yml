@@ -1,0 +1,49 @@
+name: Sync with upstream SimpMusic
+
+on:
+  schedule:
+    # Mondays 06:00 UTC — catches up with maxrave-dev/SimpMusic dev.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    name: Merge upstream dev into musimax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: musimax
+          submodules: 'recursive'
+          fetch-depth: 0
+
+      - name: Merge upstream dev
+        run: |
+          set -e
+          git config user.name "musimax-sync-bot"
+          git config user.email "actions@github.com"
+          git remote add upstream https://github.com/maxrave-dev/SimpMusic.git
+          git fetch upstream dev
+          if git merge upstream/dev --no-edit; then
+            git submodule update --init --recursive
+            git push origin musimax
+            echo "Pushed merged musimax; the build workflow now runs."
+          else
+            git merge --abort || true
+            echo "CONFLICT=1" >> "$GITHUB_ENV"
+            exit 1
+          fi
+
+      - name: Open issue on conflict
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "Upstream sync needs a manual merge" \
+            --body "The weekly merge of maxrave-dev/SimpMusic dev into \`musimax\` hit a conflict and was aborted. Nothing was pushed. Run the merge locally, resolve the MusiMax patches, and push." \
+            --label "sync" || true
