@@ -513,6 +513,19 @@ import simpmusic.composeapp.generated.resources.proxy_password
 import simpmusic.composeapp.generated.resources.proxy_password_message
 import simpmusic.composeapp.generated.resources.proxy_port
 import simpmusic.composeapp.generated.resources.proxy_port_message
+import simpmusic.composeapp.generated.resources.proxy_source
+import simpmusic.composeapp.generated.resources.proxy_source_bad_url
+import simpmusic.composeapp.generated.resources.proxy_source_description
+import simpmusic.composeapp.generated.resources.proxy_source_empty
+import simpmusic.composeapp.generated.resources.proxy_source_fetch_failed
+import simpmusic.composeapp.generated.resources.proxy_source_load
+import simpmusic.composeapp.generated.resources.proxy_source_ms
+import simpmusic.composeapp.generated.resources.proxy_source_pick
+import simpmusic.composeapp.generated.resources.proxy_source_test
+import simpmusic.composeapp.generated.resources.proxy_source_test_all
+import simpmusic.composeapp.generated.resources.proxy_source_testing
+import simpmusic.composeapp.generated.resources.proxy_source_url
+import simpmusic.composeapp.generated.resources.proxy_source_url_message
 import simpmusic.composeapp.generated.resources.proxy_type
 import simpmusic.composeapp.generated.resources.proxy_username
 import simpmusic.composeapp.generated.resources.proxy_username_message
@@ -4260,7 +4273,6 @@ private fun AiModelPickerDialog(
  * shows the round trip beside each; a typed custom URL is asked as soon as typing stops, and only one
  * that answered can be saved.
  */
-@Composable
 // MusiMax: pick a proxy from a list loaded from a source URL.
 @Composable
 private fun ProxySourceDialog(
@@ -4416,6 +4428,7 @@ private fun ProxySourceRow(
     }
 }
 
+@Composable
 private fun SecureDnsDialog(
     currentProviderId: String,
     currentCustomUrl: String,

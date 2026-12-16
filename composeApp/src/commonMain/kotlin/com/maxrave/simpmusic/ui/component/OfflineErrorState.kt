@@ -42,6 +42,8 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import simpmusic.composeapp.generated.resources.Res
+import simpmusic.composeapp.generated.resources.error_blocked_ip
+import simpmusic.composeapp.generated.resources.error_vpn_off
 import simpmusic.composeapp.generated.resources.home_offline_subtitle
 import simpmusic.composeapp.generated.resources.home_offline_title
 import simpmusic.composeapp.generated.resources.listen_to_downloaded
