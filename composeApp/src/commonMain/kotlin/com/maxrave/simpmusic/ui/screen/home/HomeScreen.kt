@@ -65,7 +65,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import com.maxrave.simpmusic.viewModel.MixCard
 import com.maxrave.simpmusic.viewModel.MixState
 import com.maxrave.simpmusic.viewModel.musimaxMixCards
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import simpmusic.composeapp.generated.resources.mix_ai_hint
