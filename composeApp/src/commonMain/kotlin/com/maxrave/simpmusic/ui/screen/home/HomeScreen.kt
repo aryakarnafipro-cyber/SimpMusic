@@ -72,6 +72,7 @@ import simpmusic.composeapp.generated.resources.mix_ai_hint
 import simpmusic.composeapp.generated.resources.mix_ai_message
 import simpmusic.composeapp.generated.resources.mix_ai_title
 import simpmusic.composeapp.generated.resources.musimax_mix
+import simpmusic.composeapp.generated.resources.play
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState

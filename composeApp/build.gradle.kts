@@ -133,6 +133,8 @@ kotlin {
             api(projects.domain)
             api(projects.ktorExt)
             implementation(projects.data)
+            // MusiMax: the AI mix calls AiClient directly (query generation for mix cards).
+            implementation(projects.aiService)
 
             // Last.fm (gated: real scrobbler for full builds, no-op stub for FOSS builds).
             // `api` rather than `implementation` so :androidApp can hand it the credentials from
