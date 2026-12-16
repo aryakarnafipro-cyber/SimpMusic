@@ -80,13 +80,14 @@ jobs:
           name: MusiMax-APK
           path: signed/*.apk
 
-      - name: Create/update pre-release
+      - name: Create/update release
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="musimax-$(date +%Y%m%d-%H%M%S)"
+          VERSION=$(grep '^version-name' gradle/libs.versions.toml | cut -d'"' -f2)
+          TAG="v${VERSION}"
           gh release create "$TAG" signed/*.apk \
-            --title "MusiMax build ${{ github.sha }}" \
+            --title "MusiMax $VERSION" \
             --notes "Automated MusiMax FOSS build from ${GITHUB_REF#refs/heads/} @ ${{ github.sha }}" \
-            --prerelease --target musimax
+            --target musimax || gh release upload "$TAG" --clobber signed/*.apk -R "$GITHUB_REPOSITORY"
