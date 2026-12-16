@@ -18,6 +18,16 @@ import com.maxrave.domain.utils.NetworkFailureClassifier
 import com.maxrave.domain.utils.Resource
 import com.maxrave.logger.Logger
 import com.maxrave.simpmusic.viewModel.base.BaseViewModel
+import com.maxrave.common.Config
+import com.maxrave.domain.data.model.browse.album.Track
+import com.maxrave.domain.mediaservice.handler.PlaylistType
+import com.maxrave.domain.mediaservice.handler.QueueData
+import com.maxrave.domain.repository.SearchRepository
+import com.maxrave.domain.utils.toTrack
+import com.maxrave.logger.LogLevel
+import kotlinx.coroutines.flow.firstOrNull
+import org.simpmusic.aiservice.AiClient
+import org.koin.core.component.inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import simpmusic.composeapp.generated.resources.Res
+import simpmusic.composeapp.generated.resources.mix_failed
 import simpmusic.composeapp.generated.resources.music_video
 import simpmusic.composeapp.generated.resources.new_release
 import simpmusic.composeapp.generated.resources.song
@@ -69,6 +80,76 @@ class HomeViewModel(
     // MusiMax: why the last Home load failed (blocked exit IP vs unreachable), for the empty state.
     private val _homeFailure = MutableStateFlow(NetworkFailure.NONE)
     val homeFailure: StateFlow<NetworkFailure> = _homeFailure
+
+    // region MusiMax: mixes — Persian hub, daily and AI cards on Home
+    private val searchRepository: SearchRepository by inject<SearchRepository>()
+    private val aiClient: AiClient by inject<AiClient>()
+
+    private val _mixState = MutableStateFlow<MixState>(MixState.Idle)
+    val mixState: StateFlow<MixState> = _mixState
+
+    /** Plays a preset card's queries as one shuffled queue. */
+    fun playMix(card: MixCard) {
+        if (card.isAi || card.queries.isEmpty()) return
+        buildAndPlayMix(card.title, card.queries)
+    }
+
+    /** Turns a free-text request into queries through the configured AI provider, then plays them. */
+    fun playAiMix(prompt: String) {
+        val request = prompt.trim()
+        if (request.isEmpty()) return
+        if (_mixState.value is MixState.Loading) return
+        _mixState.value = MixState.Loading("AI Mix")
+        viewModelScope.launch {
+            val queries =
+                aiClient.mixQueries(request).getOrElse { failure ->
+                    log("playAiMix failed: $failure", LogLevel.WARN)
+                    _mixState.value = MixState.Error(failure.message)
+                    makeToast(failure.message ?: getString(Res.string.mix_failed))
+                    return@launch
+                }
+            buildAndPlayMix("AI Mix", queries)
+        }
+    }
+
+    private fun buildAndPlayMix(
+        name: String,
+        queries: List<String>,
+    ) {
+        if (_mixState.value is MixState.Loading) return
+        _mixState.value = MixState.Loading(name)
+        viewModelScope.launch {
+            val tracks = mutableListOf<Track>()
+            queries.forEach { query ->
+                runCatching {
+                    searchRepository.getSearchDataSong(query).firstOrNull { it is Resource.Success }
+                }.getOrNull()?.data?.let { songs ->
+                    songs.shuffled().take(4).forEach { songsResult -> tracks.add(songsResult.toTrack()) }
+                }
+            }
+            val queue = tracks.distinctBy { it.videoId }.shuffled()
+            if (queue.isEmpty()) {
+                log("buildAndPlayMix: no results for $name", LogLevel.WARN)
+                _mixState.value = MixState.Error(null)
+                makeToast(getString(Res.string.mix_failed))
+                return@launch
+            }
+            setQueueData(
+                QueueData.Data(
+                    listTracks = queue.toCollection(arrayListOf<Track>()),
+                    firstPlayedTrack = queue.first(),
+                    playlistId = null,
+                    playlistName = name,
+                    playlistType = PlaylistType.PLAYLIST,
+                    continuation = null,
+                ),
+            )
+            loadMediaItem(queue.first(), Config.PLAYLIST_CLICK, 0)
+            _mixState.value = MixState.Idle
+        }
+    }
+
+    // endregion
 
     private val _chart: MutableStateFlow<Chart?> = MutableStateFlow(null)
     val chart: StateFlow<Chart?> = _chart

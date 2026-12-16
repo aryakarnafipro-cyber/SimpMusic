@@ -57,8 +57,21 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.PaddingValues
+import com.maxrave.simpmusic.viewModel.MixCard
+import com.maxrave.simpmusic.viewModel.MixState
+import com.maxrave.simpmusic.viewModel.musimaxMixCards
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import simpmusic.composeapp.generated.resources.mix_ai_hint
+import simpmusic.composeapp.generated.resources.mix_ai_message
+import simpmusic.composeapp.generated.resources.mix_ai_title
+import simpmusic.composeapp.generated.resources.musimax_mix
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -798,10 +811,20 @@ fun HomeScreen(
                         state = scrollState,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(homeShelves, key = { _, item ->
+itemsIndexed(homeShelves, key = { _, item ->
                             item.hashCode().toString() + (mainHomeThumbnail ?: "nothumb")
                         }) { index, item ->
-                            Box {
+                        // MusiMax: the mix row sits right under the hero shelf — Persian hub,
+                        // daily and AI cards that play a shuffled queue of search results.
+                        if (index == 1) {
+                            val mixState by viewModel.mixState.collectAsStateWithLifecycle()
+                            MusiMaxMixRow(
+                                mixState = mixState,
+                                onPlay = viewModel::playMix,
+                                onAiRequest = viewModel::playAiMix,
+                            )
+                        }
+                        Box {
                                 if (index == 0) {
                                     Box(
                                         modifier =
@@ -1713,3 +1736,131 @@ fun ChartData(
         }
     }
 }
+// region MusiMax: mix row (Persian hub, daily, AI)
+@Composable
+fun MusiMaxMixRow(
+    mixState: MixState,
+    onPlay: (MixCard) -> Unit,
+    onAiRequest: (String) -> Unit,
+) {
+    var showAiDialog by rememberSaveable { mutableStateOf(false) }
+    val cards = remember {
+        Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).hour.let(::musimaxMixCards)
+    }
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.musimax_mix),
+            style = typo().titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(cards, key = { it.title }) { card ->
+                val loading = (mixState as? MixState.Loading)?.name == card.title
+                MixCardItem(
+                    card = card,
+                    loading = loading,
+                    onClick = {
+                        if (card.isAi) {
+                            showAiDialog = true
+                        } else {
+                            onPlay(card)
+                        }
+                    },
+                )
+            }
+        }
+    }
+    if (showAiDialog) {
+        var prompt by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAiDialog = false },
+            title = {
+                Text(text = stringResource(Res.string.mix_ai_title), style = typo().titleSmall)
+            },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(Res.string.mix_ai_message),
+                        style = typo().bodySmall,
+                    )
+                    TextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        label = { Text(text = stringResource(Res.string.mix_ai_hint)) },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showAiDialog = false
+                        onAiRequest(prompt)
+                    },
+                    enabled = prompt.isNotBlank(),
+                ) {
+                    Text(text = stringResource(Res.string.play))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAiDialog = false }) {
+                    Text(text = stringResource(Res.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MixCardItem(
+    card: MixCard,
+    loading: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .width(148.dp)
+                .height(84.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.secondaryContainer,
+                        ),
+                    ),
+                )
+                .clickable(onClick = onClick)
+                .padding(12.dp),
+    ) {
+        Text(
+            text = card.emoji,
+            style = typo().titleLarge,
+        )
+        Text(
+            text = card.title,
+            style = typo().labelLarge,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp).align(Alignment.TopEnd),
+                strokeWidth = 2.dp,
+            )
+        }
+    }
+}
+// endregion
