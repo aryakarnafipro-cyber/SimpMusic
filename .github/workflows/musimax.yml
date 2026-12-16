@@ -86,7 +86,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(grep '^version-name' gradle/libs.versions.toml | cut -d'"' -f2)
-          TAG="v${VERSION}"
+          TAG="v${VERSION}-musimax"
           gh release create "$TAG" signed/*.apk \
             --title "MusiMax $VERSION" \
             --notes "Automated MusiMax FOSS build from ${GITHUB_REF#refs/heads/} @ ${{ github.sha }}" \

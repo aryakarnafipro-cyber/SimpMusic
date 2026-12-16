@@ -9,7 +9,10 @@ object VersionManager {
         if (versionName == null) {
             versionName =
                 try {
-                    BuildKonfig.versionName
+                    // MusiMax: the suffix keeps the in-app updater from offering this very build
+                    // (release tags are v<version>-musimax) while still comparing cleanly
+                    // against upstream-versioned tags after a sync.
+                    BuildKonfig.versionName + "-musimax"
                 } catch (_: Exception) {
                     String()
                 }

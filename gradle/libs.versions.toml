@@ -1,6 +1,6 @@
 [versions]
 # App version
-version-name = "2.8.0-musimax"
+version-name = "2.8.0"
 version-code = "65"
 
 android = "9.5.3"
