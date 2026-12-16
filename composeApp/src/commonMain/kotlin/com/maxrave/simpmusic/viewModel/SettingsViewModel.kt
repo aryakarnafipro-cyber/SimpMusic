@@ -29,6 +29,15 @@ import com.maxrave.domain.manager.NetworkPrefs
 import com.maxrave.ktorext.network.AppNetwork
 import com.maxrave.ktorext.network.DohProbe
 import com.maxrave.ktorext.network.DohProbeResult
+import com.maxrave.ktorext.getEngine
+import com.maxrave.ktorext.network.ProxyKind
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.ProxyBuilder
+import io.ktor.client.request.get
+import io.ktor.client.request.head
+import io.ktor.client.statement.bodyAsText
+import kotlin.time.TimeSource
+import kotlinx.coroutines.withTimeoutOrNull
 import com.maxrave.domain.mediaservice.handler.DownloadHandler
 import com.maxrave.domain.repository.AccountRepository
 import com.maxrave.domain.repository.ArtistRepository
@@ -205,6 +214,11 @@ class SettingsViewModel(
     val proxyUsername: StateFlow<String> = _proxyUsername
     private var _proxyPassword = MutableStateFlow("")
     val proxyPassword: StateFlow<String> = _proxyPassword
+    // MusiMax: proxy source — a URL serving a proxy list to load and pick from.
+    private var _proxySourceUrl = MutableStateFlow("")
+    val proxySourceUrl: StateFlow<String> = _proxySourceUrl
+    private val _proxySourceState = MutableStateFlow<ProxySourceState>(ProxySourceState.Idle)
+    val proxySourceState: StateFlow<ProxySourceState> = _proxySourceState
     private var _autoCheckUpdate = MutableStateFlow(false)
     val autoCheckUpdate: StateFlow<Boolean> = _autoCheckUpdate
     private var _updateChannel: MutableStateFlow<String> = MutableStateFlow(DataStoreManager.GITHUB)
@@ -1288,11 +1302,18 @@ class SettingsViewModel(
                         _proxyPassword.value = it
                     }
                 }
+            val sourceUrl =
+                launch {
+                    dataStoreManager.proxySourceUrl.collect {
+                        _proxySourceUrl.value = it
+                    }
+                }
             host.join()
             port.join()
             type.join()
             username.join()
             password.join()
+            sourceUrl.join()
         }
     }
 
@@ -1319,6 +1340,172 @@ class SettingsViewModel(
             dataStoreManager.setProxyPassword(password)
         }
     }
+
+    // region MusiMax: proxy source (load a proxy list from a URL and pick one)
+
+    fun setProxySourceUrl(url: String) {
+        viewModelScope.launch {
+            dataStoreManager.setProxySourceUrl(url.trim())
+        }
+    }
+
+    /** Fetch the proxy list from the saved source URL. The fetch itself follows the app's
+     *  current network settings (through the active proxy when one is on, direct otherwise). */
+    fun loadProxySource() {
+        val url = _proxySourceUrl.value.trim()
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.BAD_URL)
+            return
+        }
+        _proxySourceState.value = ProxySourceState.Loading
+        viewModelScope.launch {
+            val text =
+                runCatching {
+                    withTimeoutOrNull(20_000) {
+                        HttpClient(getEngine()) {
+                            expectSuccess = true
+                        }.use { client ->
+                            client.get(url).bodyAsText()
+                        }
+                    }
+                }.getOrNull()
+            if (text == null) {
+                log("loadProxySource failed")
+                _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.FETCH)
+                return@launch
+            }
+            val proxies = parseProxyList(text)
+            if (proxies.isEmpty()) {
+                _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.EMPTY)
+            } else {
+                _proxySourceState.value = ProxySourceState.Loaded(proxies)
+            }
+        }
+    }
+
+    /** Measure round-trip latency through one candidate (HEAD to a Google 204 endpoint). */
+    fun testProxyCandidate(index: Int) {
+        val loaded = _proxySourceState.value as? ProxySourceState.Loaded ?: return
+        val candidate = loaded.proxies.getOrNull(index) ?: return
+        updateCandidate(index) { it.copy(testing = true, latencyMs = null) }
+        viewModelScope.launch {
+            val latency =
+                runCatching {
+                    withTimeoutOrNull(8_000) {
+                        val proxyConfig =
+                            when (candidate.kind) {
+                                ProxyKind.SOCKS -> ProxyBuilder.socks(candidate.host, candidate.port)
+                                ProxyKind.HTTP -> ProxyBuilder.http("${candidate.host}:${candidate.port}")
+                            }
+                        val start = TimeSource.Monotonic.markNow()
+                        HttpClient(getEngine()) {
+                            expectSuccess = true
+                            engine { proxy = proxyConfig }
+                        }.use { client ->
+                            client.head("https://www.google.com/generate_204")
+                        }
+                        start.elapsedNow().inWholeMilliseconds
+                    }
+                }.getOrNull()
+            updateCandidate(index) { it.copy(testing = false, latencyMs = latency) }
+        }
+    }
+
+    fun testAllProxyCandidates() {
+        val loaded = _proxySourceState.value as? ProxySourceState.Loaded ?: return
+        loaded.proxies.indices.forEach { testProxyCandidate(it) }
+    }
+
+    /** Apply one candidate as the app's proxy (same write path as the manual proxy fields). */
+    fun selectProxyCandidate(index: Int) {
+        val loaded = _proxySourceState.value as? ProxySourceState.Loaded ?: return
+        val candidate = loaded.proxies.getOrNull(index) ?: return
+        setProxy(
+            when (candidate.kind) {
+                ProxyKind.HTTP -> DataStoreManager.ProxyType.PROXY_TYPE_HTTP
+                ProxyKind.SOCKS -> DataStoreManager.ProxyType.PROXY_TYPE_SOCKS
+            },
+            candidate.host,
+            candidate.port,
+        )
+        if (candidate.username.isNotEmpty()) {
+            setProxyCredentials(candidate.username, candidate.password)
+        }
+        setUsingProxy(true)
+    }
+
+    fun dismissProxySource() {
+        _proxySourceState.value = ProxySourceState.Idle
+    }
+
+    private fun updateCandidate(
+        index: Int,
+        transform: (ProxyCandidate) -> ProxyCandidate,
+    ) {
+        val loaded = _proxySourceState.value as? ProxySourceState.Loaded ?: return
+        val proxies = loaded.proxies.toMutableList()
+        val current = proxies.getOrNull(index) ?: return
+        proxies[index] = transform(current)
+        _proxySourceState.value = ProxySourceState.Loaded(proxies)
+    }
+
+    private companion object {
+        /** One proxy per line: `host:port`, `socks5://host:port`, `http://user:pass@host:port`, … */
+        fun parseProxyList(body: String): List<ProxyCandidate> =
+            body
+                .lines()
+                .mapNotNull { line ->
+                    val trimmed = line.trim().removeSuffix(",")
+                    if (trimmed.isEmpty() || trimmed.startsWith("#")) return@mapNotNull null
+                    parseProxyLine(trimmed)
+                }.distinctBy { "${it.kind}:${it.username}@${it.host}:${it.port}" }
+
+        fun parseProxyLine(line: String): ProxyCandidate? {
+            var rest = line
+            var kind = ProxyKind.HTTP
+            val schemeMatch = Regex("^(socks5?|http)://(.*)$", RegexOption.IGNORE_CASE).find(rest)
+            if (schemeMatch != null) {
+                kind =
+                    if (schemeMatch.groupValues[1].startsWith("socks", ignoreCase = true)) {
+                        ProxyKind.SOCKS
+                    } else {
+                        ProxyKind.HTTP
+                    }
+                rest = schemeMatch.groupValues[2]
+            }
+            var username = ""
+            var password = ""
+            val atSign = rest.lastIndexOf('@')
+            if (atSign >= 0) {
+                val credentials = rest.substring(0, atSign)
+                rest = rest.substring(atSign + 1)
+                val parts = credentials.split(':', limit = 2)
+                username = parts.getOrNull(0).orEmpty()
+                password = parts.getOrNull(1).orEmpty()
+            }
+            // Strip a path or query if the list was exported as URLs.
+            rest = rest.substringBefore('/').substringBefore('?')
+            val hostPort =
+                if (rest.startsWith('[')) {
+                    // IPv6 [::1]:1080
+                    val close = rest.indexOf(']')
+                    if (close < 0) return null
+                    val h = rest.substring(1, close)
+                    val p = rest.substring(close + 1).removePrefix(":")
+                    h to p
+                } else {
+                    val idx = rest.lastIndexOf(':')
+                    if (idx < 0) return null
+                    rest.substring(0, idx) to rest.substring(idx + 1)
+                }
+            val host = hostPort.first.trim()
+            val port = hostPort.second.toIntOrNull() ?: return null
+            if (host.isEmpty() || port !in 1..65535) return null
+            return ProxyCandidate(kind, host, port, username, password)
+        }
+    }
+
+    // endregion
 
     fun getThumbCacheSize(context: PlatformContext) {
         viewModelScope.launch {
@@ -2678,3 +2865,38 @@ sealed interface AiModelsState {
 
     data object Unavailable : AiModelsState
 }
+
+// region MusiMax: proxy source (load a proxy list from a URL and pick one)
+
+/** One proxy parsed from the source list. [latencyMs] is null while untested or when the test failed. */
+data class ProxyCandidate(
+    val kind: ProxyKind,
+    val host: String,
+    val port: Int,
+    val username: String = "",
+    val password: String = "",
+    val latencyMs: Long? = null,
+    val testing: Boolean = false,
+)
+
+sealed interface ProxySourceState {
+    data object Idle : ProxySourceState
+
+    data object Loading : ProxySourceState
+
+    data class Loaded(
+        val proxies: List<ProxyCandidate>,
+    ) : ProxySourceState
+
+    data class Failed(
+        val error: ProxySourceError,
+    ) : ProxySourceState
+}
+
+enum class ProxySourceError {
+    BAD_URL,
+    FETCH,
+    EMPTY,
+}
+
+// endregion

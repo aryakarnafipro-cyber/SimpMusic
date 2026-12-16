@@ -178,6 +178,14 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 putString(SELECTED_LANGUAGE, "en-US")
+                // MusiMax: unsupported device language (e.g. fa-IR) skipped the location write
+                // above, leaving the DataStore default. Write it here too so the content country
+                // is always explicit and never falls back.
+                if (SUPPORTED_LOCATION.items.contains(Locale.getDefault().country)) {
+                    putString("location", Locale.getDefault().country)
+                } else {
+                    putString("location", "US")
+                }
             }
             // Fetch the selected language from wherever it was stored. In this case its SharedPref
             getString(SELECTED_LANGUAGE)?.let {

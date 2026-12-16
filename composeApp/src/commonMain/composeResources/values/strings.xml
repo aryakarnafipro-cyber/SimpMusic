@@ -637,6 +637,21 @@
     <string name="proxy_password">Proxy password</string>
     <string name="proxy_username_message">Please enter your Proxy username (optional)</string>
     <string name="proxy_password_message">Please enter your Proxy password (optional)</string>
+    <string name="proxy_source">Proxy source</string>
+    <string name="proxy_source_description">Load a list of proxies from a URL and pick one</string>
+    <string name="proxy_source_url">Proxy source URL</string>
+    <string name="proxy_source_url_message">Address of a text list with one proxy per line, e.g. socks5://host:port or host:port</string>
+    <string name="proxy_source_load">Load</string>
+    <string name="proxy_source_test_all">Test all</string>
+    <string name="proxy_source_test">Test</string>
+    <string name="proxy_source_testing">Testing…</string>
+    <string name="proxy_source_failed">Failed</string>
+    <string name="proxy_source_ms">%1$s ms</string>
+    <string name="proxy_source_empty">No proxies found at that address</string>
+    <string name="proxy_source_fetch_failed">Could not load the list. Check the address, your connection or the current proxy.</string>
+    <string name="proxy_source_bad_url">Enter an http(s) address</string>
+    <string name="proxy_source_pick">Tap a proxy to use it</string>
+    <string name="proxy_source_selected">Proxy set</string>
     <string name="five_seconds">Five seconds</string>
     <string name="lrclib" translatable="false">LRCLIB</string>
     <string name="better_lyrics" translatable="false">BetterLyrics</string>

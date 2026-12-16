@@ -283,6 +283,12 @@ import simpmusic.composeapp.generated.resources.search_settings
 import simpmusic.composeapp.generated.resources.ai_model_list_unavailable
 import simpmusic.composeapp.generated.resources.ai_model_id
 import com.maxrave.simpmusic.viewModel.AiModelsState
+import com.maxrave.simpmusic.viewModel.ProxyCandidate
+import com.maxrave.simpmusic.viewModel.ProxySourceError
+import com.maxrave.simpmusic.viewModel.ProxySourceState
+import com.maxrave.ktorext.network.ProxyKind
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import com.maxrave.simpmusic.ui.icon.Search
 import androidx.compose.ui.text.style.TextOverflow
 import simpmusic.composeapp.generated.resources.ai_model_id_required
@@ -728,6 +734,8 @@ fun SettingScreen(
     val proxyPort by viewModel.proxyPort.collectAsStateWithLifecycle()
     val proxyUsername by viewModel.proxyUsername.collectAsStateWithLifecycle()
     val proxyPassword by viewModel.proxyPassword.collectAsStateWithLifecycle()
+    val proxySourceUrl by viewModel.proxySourceUrl.collectAsStateWithLifecycle()
+    val proxySourceState by viewModel.proxySourceState.collectAsStateWithLifecycle()
     val secureDnsProvider by viewModel.secureDnsProvider.collectAsStateWithLifecycle()
     val secureDnsCustomUrl by viewModel.secureDnsCustomUrl.collectAsStateWithLifecycle()
     val offlineOnly by viewModel.offlineOnly.collectAsStateWithLifecycle()
@@ -820,6 +828,7 @@ fun SettingScreen(
     }
     var showAiModelPicker by rememberSaveable { mutableStateOf(false) }
     var showSecureDnsDialog by rememberSaveable { mutableStateOf(false) }
+    var showProxySourceDialog by rememberSaveable { mutableStateOf(false) }
     var showYouTubeAccountDialog by rememberSaveable {
         mutableStateOf(false)
     }
@@ -1757,6 +1766,15 @@ fun SettingScreen(
                                             ),
                                         )
                                     },
+                                )
+                                // MusiMax: load a proxy list from a source URL and pick one.
+                                SettingItem(
+                                    title = stringResource(Res.string.proxy_source),
+                                    subtitle =
+                                        proxySourceUrl.ifEmpty {
+                                            stringResource(Res.string.proxy_source_description)
+                                        },
+                                    onClick = { showProxySourceDialog = true },
                                 )
                             }
                         }
@@ -3642,6 +3660,21 @@ fun SettingScreen(
             onDismiss = { showSecureDnsDialog = false },
         )
     }
+    if (showProxySourceDialog) {
+        ProxySourceDialog(
+            sourceUrl = proxySourceUrl,
+            state = proxySourceState,
+            onUrlChange = viewModel::setProxySourceUrl,
+            onLoad = viewModel::loadProxySource,
+            onTestAll = viewModel::testAllProxyCandidates,
+            onTestOne = viewModel::testProxyCandidate,
+            onSelect = viewModel::selectProxyCandidate,
+            onDismiss = {
+                viewModel.dismissProxySource()
+                showProxySourceDialog = false
+            },
+        )
+    }
     if (showAiModelPicker) {
         val aiModels by viewModel.aiModels.collectAsStateWithLifecycle()
         AiModelPickerDialog(
@@ -4228,6 +4261,161 @@ private fun AiModelPickerDialog(
  * that answered can be saved.
  */
 @Composable
+// MusiMax: pick a proxy from a list loaded from a source URL.
+@Composable
+private fun ProxySourceDialog(
+    sourceUrl: String,
+    state: ProxySourceState,
+    onUrlChange: (String) -> Unit,
+    onLoad: () -> Unit,
+    onTestAll: () -> Unit,
+    onTestOne: (Int) -> Unit,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(text = stringResource(Res.string.proxy_source), style = typo().titleSmall)
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = stringResource(Res.string.proxy_source_url_message),
+                    style = typo().bodySmall,
+                )
+                TextField(
+                    value = sourceUrl,
+                    onValueChange = onUrlChange,
+                    label = { Text(text = stringResource(Res.string.proxy_source_url)) },
+                    placeholder = { Text(text = "https://…/proxies.txt") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onLoad, enabled = sourceUrl.isNotBlank()) {
+                        Text(text = stringResource(Res.string.proxy_source_load))
+                    }
+                }
+                when (state) {
+                    is ProxySourceState.Idle -> Unit
+                    is ProxySourceState.Loading -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        }
+                    }
+                    is ProxySourceState.Failed -> {
+                        Text(
+                            text =
+                                stringResource(
+                                    when (state.error) {
+                                        ProxySourceError.BAD_URL -> Res.string.proxy_source_bad_url
+                                        ProxySourceError.EMPTY -> Res.string.proxy_source_empty
+                                        ProxySourceError.FETCH -> Res.string.proxy_source_fetch_failed
+                                    },
+                                ),
+                            style = typo().bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    is ProxySourceState.Loaded -> {
+                        Text(
+                            text = stringResource(Res.string.proxy_source_pick),
+                            style = typo().bodySmall,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        TextButton(onClick = onTestAll) {
+                            Text(text = stringResource(Res.string.proxy_source_test_all))
+                        }
+                        state.proxies.forEachIndexed { index, candidate ->
+                            ProxySourceRow(
+                                candidate = candidate,
+                                onTest = { onTestOne(index) },
+                                onSelect = { onSelect(index) },
+                            )
+                            if (index != state.proxies.lastIndex) {
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(Res.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ProxySourceRow(
+    candidate: ProxyCandidate,
+    onTest: () -> Unit,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onSelect)
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text =
+                    buildString {
+                        append(
+                            when (candidate.kind) {
+                                ProxyKind.SOCKS -> "socks5://"
+                                ProxyKind.HTTP -> "http://"
+                            },
+                        )
+                        if (candidate.username.isNotEmpty()) append("${candidate.username}@")
+                        append(candidate.host)
+                        append(":")
+                        append(candidate.port)
+                    },
+                style = typo().bodyMedium,
+            )
+            val latencyText =
+                when {
+                    candidate.testing -> stringResource(Res.string.proxy_source_testing)
+                    candidate.latencyMs != null -> stringResource(Res.string.proxy_source_ms, candidate.latencyMs.toString())
+                    else -> null
+                }
+            if (latencyText != null) {
+                Text(
+                    text = latencyText,
+                    style = typo().bodySmall,
+                    color =
+                        when {
+                            candidate.latencyMs == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.primary
+                        },
+                )
+            }
+        }
+        if (candidate.testing) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        } else {
+            TextButton(onClick = onTest) {
+                Text(text = stringResource(Res.string.proxy_source_test))
+            }
+        }
+    }
+}
+
 private fun SecureDnsDialog(
     currentProviderId: String,
     currentCustomUrl: String,
