@@ -217,6 +217,8 @@
     <string name="skip_silent">Skip Silent</string>
     <string name="skip_no_music_part">Skip no music part</string>
     <string name="time_out_check_internet_connection_or_change_piped_instance_in_settings">Time out, check internet connection (%1$s)</string>
+    <string name="error_blocked_ip">YouTube refused this connection (blocked IP). Switch your VPN server or proxy, then try again</string>
+    <string name="error_vpn_off">Can\'t reach YouTube. Turn on your VPN or check your connection, then try again</string>
     <string name="save_last_played">Save Last Played</string>
     <string name="save_last_played_track_and_queue">Save last played track and queue</string>
     <string name="update_available">New update available</string>

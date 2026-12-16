@@ -34,6 +34,14 @@ object ComposeResUtils {
                 getString(Res.string.time_out_check_internet_connection_or_change_piped_instance_in_settings, *format)
             }
 
+            StringType.BLOCKED_IP_ERROR -> {
+                getString(Res.string.error_blocked_ip)
+            }
+
+            StringType.VPN_OFF_ERROR -> {
+                getString(Res.string.error_vpn_off)
+            }
+
             StringType.NEW_SINGLES -> {
                 getString(Res.string.new_singles)
             }
@@ -56,6 +64,8 @@ object ComposeResUtils {
         OFFLINE_ONLY_NOT_DOWNLOADED,
         NOTIFICATION_REQUEST,
         TIME_OUT_ERROR,
+        BLOCKED_IP_ERROR,
+        VPN_OFF_ERROR,
         NEW_SINGLES,
         NEW_ALBUMS,
         SPONSOR_BLOCK_SKIP,

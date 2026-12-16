@@ -13,6 +13,8 @@ import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.manager.DataStoreManager.Values.TRUE
 import com.maxrave.domain.repository.BlockedContentRepository
 import com.maxrave.domain.repository.HomeRepository
+import com.maxrave.domain.utils.NetworkFailure
+import com.maxrave.domain.utils.NetworkFailureClassifier
 import com.maxrave.domain.utils.Resource
 import com.maxrave.logger.Logger
 import com.maxrave.simpmusic.viewModel.base.BaseViewModel
@@ -63,6 +65,10 @@ class HomeViewModel(
     private var homeJob: Job? = null
 
     val showSnackBarErrorState = MutableSharedFlow<String>()
+
+    // MusiMax: why the last Home load failed (blocked exit IP vs unreachable), for the empty state.
+    private val _homeFailure = MutableStateFlow(NetworkFailure.NONE)
+    val homeFailure: StateFlow<NetworkFailure> = _homeFailure
 
     private val _chart: MutableStateFlow<Chart?> = MutableStateFlow(null)
     val chart: StateFlow<Chart?> = _chart
@@ -304,12 +310,23 @@ class HomeViewModel(
                             )
                         }
                     }
-                    when {
-                        home is Resource.Error -> home.message
-                        exploreMoodItem is Resource.Error -> exploreMoodItem.message
-                        chart is Resource.Error -> chart.message
-                        else -> null
-                    }?.let {
+                    val failureMessage =
+                        when {
+                            home is Resource.Error -> home.message
+                            exploreMoodItem is Resource.Error -> exploreMoodItem.message
+                            chart is Resource.Error -> chart.message
+                            else -> null
+                        }
+                    _homeFailure.value =
+                        if (failureMessage == null) {
+                            NetworkFailure.NONE
+                        } else {
+                            listOfNotNull(home.message, (exploreMoodItem as? Resource.Error<*>)?.message, chart.message)
+                                .map(NetworkFailureClassifier::fromMessage)
+                                .firstOrNull { it != NetworkFailure.NONE }
+                                ?: NetworkFailure.NONE
+                        }
+                    failureMessage?.let {
                         showSnackBarErrorState.emit(it)
                         Logger.w("Error", "getHomeItemList: ${home.message}")
                         Logger.w("Error", "getHomeItemList: ${exploreMoodItem.message}")

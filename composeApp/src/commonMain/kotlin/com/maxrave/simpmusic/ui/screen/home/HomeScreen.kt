@@ -779,8 +779,10 @@ fun HomeScreen(
             Crossfade(targetState = loading && !offlineOnly, label = "Home Shimmer") { loading ->
                 if (!loading) {
                     if (homeData.isEmpty() || offlineOnly) {
+                        val homeFailure by viewModel.homeFailure.collectAsStateWithLifecycle()
                         OfflineErrorState(
                             offlineOnly = offlineOnly,
+                            failure = homeFailure,
                             onRetry = if (offlineOnly) viewModel::turnOffOfflineOnly else onRefresh,
                             onOpenDownloaded = {
                                 navController.navigate(

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.manager.NetworkPrefs
+import com.maxrave.domain.utils.NetworkFailure
 import com.maxrave.ktorext.network.AppNetwork
 import com.maxrave.simpmusic.ui.icon.CloudOff
 import com.maxrave.simpmusic.ui.icon.Download
@@ -68,6 +69,9 @@ fun OfflineErrorState(
     // Downloaded music only is on: the same layout, but the main action opens the downloads and the
     // second one turns the mode off. [onRetry] then carries "Turn off".
     offlineOnly: Boolean = false,
+    // MusiMax: why the feed failed, when known — a blocked exit IP or an unreachable YouTube
+    // replaces the generic "check your internet" copy with a specific instruction.
+    failure: NetworkFailure = NetworkFailure.NONE,
 ) {
     Box(
         modifier = modifier
@@ -98,7 +102,13 @@ fun OfflineErrorState(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = stringResource(if (offlineOnly) Res.string.offline_only_home_message else Res.string.home_offline_subtitle),
+                text =
+                    when {
+                        offlineOnly -> stringResource(Res.string.offline_only_home_message)
+                        failure == NetworkFailure.BLOCKED -> stringResource(Res.string.error_blocked_ip)
+                        failure == NetworkFailure.UNREACHABLE -> stringResource(Res.string.error_vpn_off)
+                        else -> stringResource(Res.string.home_offline_subtitle)
+                    },
                 style = typo().bodyMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                 textAlign = TextAlign.Center,

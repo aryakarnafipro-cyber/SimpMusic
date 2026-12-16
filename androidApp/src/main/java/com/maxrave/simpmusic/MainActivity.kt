@@ -329,6 +329,14 @@ class MainActivity : AppCompatActivity() {
                         runBlocking { ComposeResUtils.getResString(ComposeResUtils.StringType.TIME_OUT_ERROR, type.error) }
                     }
 
+                    is ToastType.PlayerErrorBlocked -> {
+                        runBlocking { ComposeResUtils.getResString(ComposeResUtils.StringType.BLOCKED_IP_ERROR) }
+                    }
+
+                    is ToastType.PlayerErrorUnreachable -> {
+                        runBlocking { ComposeResUtils.getResString(ComposeResUtils.StringType.VPN_OFF_ERROR) }
+                    }
+
                     is ToastType.SponsorBlockSkip -> {
                         runBlocking { ComposeResUtils.getResString(ComposeResUtils.StringType.SPONSOR_BLOCK_SKIP, type.category) }
                     }
