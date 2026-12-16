@@ -21,29 +21,59 @@ jobs:
           submodules: 'recursive'
           fetch-depth: 0
 
-      - name: Merge upstream dev
+      - name: Merge upstream dev (and rebase the core fork)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CORE_PUSH_TOKEN: ${{ secrets.CORE_PUSH_TOKEN }}
         run: |
           set -e
           git config user.name "musimax-sync-bot"
           git config user.email "actions@github.com"
           git remote add upstream https://github.com/maxrave-dev/SimpMusic.git
           git fetch upstream dev
-          if git merge upstream/dev --no-edit; then
-            git submodule update --init --recursive
-            git push origin musimax
-            echo "Pushed merged musimax; the build workflow now runs."
-          else
-            git merge --abort || true
-            echo "CONFLICT=1" >> "$GITHUB_ENV"
+
+          fail() {
+            gh issue create \
+              --title "Upstream sync needs attention" \
+              --body "$1 Nothing was pushed." \
+              --label "sync" || true
             exit 1
+          }
+
+          # 1. Rebase the core fork's musimax branch onto the core commit that
+          #    upstream SimpMusic dev points at.
+          cd core
+          git config user.name "musimax-sync-bot"
+          git config user.email "actions@github.com"
+          git remote add core-upstream https://github.com/maxrave-dev/core.git
+          git fetch core-upstream
+          CORE_SHA=$(git -C .. ls-tree upstream/dev core | awk '{print $3}')
+          echo "Upstream core commit: $CORE_SHA"
+          git checkout musimax
+          if ! git rebase "$CORE_SHA"; then
+            git rebase --abort || true
+            cd ..
+            fail "The core submodule could not be rebased onto upstream's $CORE_SHA."
+          fi
+          if [ -z "$CORE_PUSH_TOKEN" ]; then
+            cd ..
+            fail "The core rebase is clean, but this repo has no CORE_PUSH_TOKEN secret (a classic PAT with repo scope), so the core fork cannot be pushed. Add it in Settings → Secrets → Actions, or push the core fork manually and re-run."
+          fi
+          git remote set-url fork "https://x-access-token:${CORE_PUSH_TOKEN}@github.com/aryakarnafipro-cyber/core.git"
+          git push fork musimax --force-with-lease
+          cd ..
+
+          # 2. Merge upstream dev into musimax.
+          if ! git merge upstream/dev --no-edit; then
+            git merge --abort || true
+            fail "Merging maxrave-dev/SimpMusic dev into musimax conflicted."
           fi
 
-      - name: Open issue on conflict
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue create \
-            --title "Upstream sync needs a manual merge" \
-            --body "The weekly merge of maxrave-dev/SimpMusic dev into \`musimax\` hit a conflict and was aborted. Nothing was pushed. Run the merge locally, resolve the MusiMax patches, and push." \
-            --label "sync" || true
+          # 3. The merge may have moved the core pointer to upstream's commit;
+          #    pin it back to our rebased musimax branch.
+          (cd core && git checkout musimax)
+          git add core
+          git commit --amend --no-edit || true
+
+          git push origin musimax
+          echo "Pushed merged musimax; the build workflow now runs."
