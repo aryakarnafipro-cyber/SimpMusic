@@ -29,15 +29,9 @@ import com.maxrave.domain.manager.NetworkPrefs
 import com.maxrave.ktorext.network.AppNetwork
 import com.maxrave.ktorext.network.DohProbe
 import com.maxrave.ktorext.network.DohProbeResult
-import com.maxrave.ktorext.getEngine
 import com.maxrave.ktorext.network.ProxyKind
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.ProxyBuilder
-import io.ktor.client.request.get
-import io.ktor.client.request.head
-import io.ktor.client.statement.bodyAsText
-import kotlin.time.TimeSource
-import kotlinx.coroutines.withTimeoutOrNull
+import com.maxrave.ktorext.network.fetchProxySourceList
+import com.maxrave.ktorext.network.testProxyLatency
 import com.maxrave.domain.mediaservice.handler.DownloadHandler
 import com.maxrave.domain.repository.AccountRepository
 import com.maxrave.domain.repository.ArtistRepository
@@ -1359,16 +1353,7 @@ class SettingsViewModel(
         }
         _proxySourceState.value = ProxySourceState.Loading
         viewModelScope.launch {
-            val text =
-                runCatching {
-                    withTimeoutOrNull(20_000) {
-                        HttpClient(getEngine()) {
-                            expectSuccess = true
-                        }.use { client ->
-                            client.get(url).bodyAsText()
-                        }
-                    }
-                }.getOrNull()
+            val text = fetchProxySourceList(url)
             if (text == null) {
                 log("loadProxySource failed")
                 _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.FETCH)
@@ -1389,24 +1374,7 @@ class SettingsViewModel(
         val candidate = loaded.proxies.getOrNull(index) ?: return
         updateCandidate(index) { it.copy(testing = true, latencyMs = null) }
         viewModelScope.launch {
-            val latency =
-                runCatching {
-                    withTimeoutOrNull(8_000) {
-                        val proxyConfig =
-                            when (candidate.kind) {
-                                ProxyKind.SOCKS -> ProxyBuilder.socks(candidate.host, candidate.port)
-                                ProxyKind.HTTP -> ProxyBuilder.http("${candidate.host}:${candidate.port}")
-                            }
-                        val start = TimeSource.Monotonic.markNow()
-                        HttpClient(getEngine()) {
-                            expectSuccess = true
-                            engine { proxy = proxyConfig }
-                        }.use { client ->
-                            client.head("https://www.google.com/generate_204")
-                        }
-                        start.elapsedNow().inWholeMilliseconds
-                    }
-                }.getOrNull()
+            val latency = testProxyLatency(candidate.kind, candidate.host, candidate.port)
             updateCandidate(index) { it.copy(testing = false, latencyMs = latency) }
         }
     }

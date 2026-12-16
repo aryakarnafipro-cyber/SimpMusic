@@ -4,6 +4,8 @@ import com.maxrave.common.SponsorBlockType
 import com.maxrave.simpmusic.extension.displayRes
 import org.jetbrains.compose.resources.getString
 import simpmusic.composeapp.generated.resources.Res
+import simpmusic.composeapp.generated.resources.error_blocked_ip
+import simpmusic.composeapp.generated.resources.error_vpn_off
 import simpmusic.composeapp.generated.resources.explicit_content_blocked
 import simpmusic.composeapp.generated.resources.new_albums
 import simpmusic.composeapp.generated.resources.new_singles
