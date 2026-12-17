@@ -238,21 +238,14 @@ fun LoginScreen(
                             url.startsWith("https://music.youtube.com") ||
                                 url.startsWith("https://www.music.youtube.com")
                         if (onMusicYoutube && !youtubeLoginHandled) {
+                            val cookieUrl = Config.YOUTUBE_MUSIC_MAIN_URL
+                            val cookie = createWebViewCookieManager().getCookie(cookieUrl)
+                            if (!hasYouTubeAuthCookies(cookie)) return@PlatformWebView
                             youtubeLoginHandled = true
                             coroutineScope.launch {
-                                val cookieUrl = Config.YOUTUBE_MUSIC_MAIN_URL
-                                val success =
-                                    createWebViewCookieManager()
-                                        .getCookie(cookieUrl)
-                                        .takeIf {
-                                            it.isNotEmpty()
-                                        }?.let {
-                                            settingsViewModel.addAccount(it)
-                                        } ?: false
-
-                                createWebViewCookieManager().removeAllCookies()
-
+                                val success = settingsViewModel.addAccount(cookie)
                                 if (success) {
+                                    createWebViewCookieManager().removeAllCookies()
                                     viewModel.makeToast(getString(Res.string.login_success))
                                     navController.navigateUp()
                                 } else {
@@ -425,4 +418,17 @@ internal fun BrowserLoginPanel(
             modifier = Modifier.padding(bottom = DesktopMiniPlayerClearance),
         )
     }
+}
+
+/** True when [cookie] carries the auth cookies Ytmusic requires to sign SAPISIDHASH requests. */
+private fun hasYouTubeAuthCookies(cookie: String): Boolean {
+    if (cookie.isEmpty()) return false
+    val names =
+        cookie
+            .split(';')
+            .mapNotNull { entry ->
+                val eq = entry.indexOf('=')
+                if (eq <= 0) null else entry.substring(0, eq).trim()
+            }.toSet()
+    return "SAPISID" in names && "__Secure-3PAPISID" in names
 }

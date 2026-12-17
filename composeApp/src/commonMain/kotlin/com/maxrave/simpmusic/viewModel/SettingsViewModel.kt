@@ -69,6 +69,8 @@ import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.koin.core.component.inject
 import org.simpmusic.lastfm.isLastfmAvailable
@@ -93,6 +95,7 @@ import simpmusic.composeapp.generated.resources.listenbrainz_token_check_failed
 import simpmusic.composeapp.generated.resources.listenbrainz_token_invalid
 import simpmusic.composeapp.generated.resources.log_out_confirm_message
 import simpmusic.composeapp.generated.resources.logged_in_as
+import simpmusic.composeapp.generated.resources.proxy_source_selected
 import simpmusic.composeapp.generated.resources.restore_failed
 import simpmusic.composeapp.generated.resources.restore_in_progress
 import simpmusic.composeapp.generated.resources.romanization_japanese_dict_failed
@@ -1337,51 +1340,82 @@ class SettingsViewModel(
 
     // region MusiMax: proxy source (load a proxy list from a URL and pick one)
 
+    private var proxySourceLoadJob: Job? = null
+    private var proxyTestsJob: Job? = null
+    private val proxyTestSemaphore = Semaphore(6)
+
     fun setProxySourceUrl(url: String) {
+        val trimmed = url.trim()
+        _proxySourceUrl.value = trimmed
         viewModelScope.launch {
-            dataStoreManager.setProxySourceUrl(url.trim())
+            dataStoreManager.setProxySourceUrl(trimmed)
         }
     }
 
-    /** Fetch the proxy list from the saved source URL. The fetch itself follows the app's
-     *  current network settings (through the active proxy when one is on, direct otherwise). */
-    fun loadProxySource() {
-        val url = _proxySourceUrl.value.trim()
+    /** Fetch the proxy list from [urlOverride] (or the saved source URL). The fetch itself follows
+     *  the app's current network settings (through the active proxy when one is on, direct otherwise). */
+    fun loadProxySource(urlOverride: String? = null) {
+        val url = (urlOverride ?: _proxySourceUrl.value).trim()
+        if (urlOverride != null) {
+            setProxySourceUrl(url)
+        }
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
             _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.BAD_URL)
             return
         }
+        proxyTestsJob?.cancel()
+        proxySourceLoadJob?.cancel()
         _proxySourceState.value = ProxySourceState.Loading
-        viewModelScope.launch {
-            val text = fetchProxySourceList(url)
-            if (text == null) {
-                log("loadProxySource failed")
-                _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.FETCH)
-                return@launch
+        proxySourceLoadJob =
+            viewModelScope.launch {
+                val text = fetchProxySourceList(url)
+                if (text == null) {
+                    log("loadProxySource failed")
+                    _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.FETCH)
+                    return@launch
+                }
+                val proxies = parseProxyList(text)
+                if (proxies.isEmpty()) {
+                    _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.EMPTY)
+                } else {
+                    _proxySourceState.value = ProxySourceState.Loaded(proxies)
+                }
             }
-            val proxies = parseProxyList(text)
-            if (proxies.isEmpty()) {
-                _proxySourceState.value = ProxySourceState.Failed(ProxySourceError.EMPTY)
-            } else {
-                _proxySourceState.value = ProxySourceState.Loaded(proxies)
-            }
-        }
     }
 
     /** Measure round-trip latency through one candidate (HEAD to a Google 204 endpoint). */
     fun testProxyCandidate(index: Int) {
         val loaded = _proxySourceState.value as? ProxySourceState.Loaded ?: return
         val candidate = loaded.proxies.getOrNull(index) ?: return
-        updateCandidate(index) { it.copy(testing = true, latencyMs = null) }
+        updateCandidate(index) { it.copy(testing = true, tested = false, latencyMs = null) }
         viewModelScope.launch {
-            val latency = testProxyLatency(candidate.kind, candidate.host, candidate.port)
-            updateCandidate(index) { it.copy(testing = false, latencyMs = latency) }
+            val latency =
+                proxyTestSemaphore.withPermit {
+                    testProxyLatency(candidate.kind, candidate.host, candidate.port)
+                }
+            updateCandidate(index) { it.copy(testing = false, tested = true, latencyMs = latency) }
         }
     }
 
     fun testAllProxyCandidates() {
         val loaded = _proxySourceState.value as? ProxySourceState.Loaded ?: return
-        loaded.proxies.indices.forEach { testProxyCandidate(it) }
+        proxyTestsJob?.cancel()
+        proxyTestsJob =
+            viewModelScope.launch {
+                loaded.proxies.indices.forEach { index ->
+                    val candidate =
+                        (_proxySourceState.value as? ProxySourceState.Loaded)?.proxies?.getOrNull(index)
+                            ?: return@forEach
+                    updateCandidate(index) { it.copy(testing = true, tested = false, latencyMs = null) }
+                    launch {
+                        val latency =
+                            proxyTestSemaphore.withPermit {
+                                testProxyLatency(candidate.kind, candidate.host, candidate.port)
+                            }
+                        updateCandidate(index) { it.copy(testing = false, tested = true, latencyMs = latency) }
+                    }
+                }
+            }
     }
 
     /** Apply one candidate as the app's proxy (same write path as the manual proxy fields). */
@@ -1396,13 +1430,17 @@ class SettingsViewModel(
             candidate.host,
             candidate.port,
         )
-        if (candidate.username.isNotEmpty()) {
-            setProxyCredentials(candidate.username, candidate.password)
-        }
+        // Always overwrite credentials so stale auth from an earlier proxy never leaks onto an open one.
+        setProxyCredentials(candidate.username, candidate.password)
         setUsingProxy(true)
+        viewModelScope.launch {
+            makeToast(getString(Res.string.proxy_source_selected))
+        }
     }
 
     fun dismissProxySource() {
+        proxySourceLoadJob?.cancel()
+        proxyTestsJob?.cancel()
         _proxySourceState.value = ProxySourceState.Idle
     }
 
@@ -1410,11 +1448,13 @@ class SettingsViewModel(
         index: Int,
         transform: (ProxyCandidate) -> ProxyCandidate,
     ) {
-        val loaded = _proxySourceState.value as? ProxySourceState.Loaded ?: return
-        val proxies = loaded.proxies.toMutableList()
-        val current = proxies.getOrNull(index) ?: return
-        proxies[index] = transform(current)
-        _proxySourceState.value = ProxySourceState.Loaded(proxies)
+        _proxySourceState.update { state ->
+            val loaded = state as? ProxySourceState.Loaded ?: return@update state
+            val current = loaded.proxies.getOrNull(index) ?: return@update state
+            val proxies = loaded.proxies.toMutableList()
+            proxies[index] = transform(current)
+            ProxySourceState.Loaded(proxies)
+        }
     }
 
     private companion object {
@@ -2845,6 +2885,7 @@ data class ProxyCandidate(
     val password: String = "",
     val latencyMs: Long? = null,
     val testing: Boolean = false,
+    val tested: Boolean = false,
 )
 
 sealed interface ProxySourceState {

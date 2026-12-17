@@ -59,11 +59,12 @@ jobs:
             cd ..
             fail "The core rebase is clean, but this repo has no CORE_PUSH_TOKEN secret (a classic PAT with repo scope), so the core fork cannot be pushed. Add it in Settings → Secrets → Actions, or push the core fork manually and re-run."
           fi
-          git remote set-url fork "https://x-access-token:${CORE_PUSH_TOKEN}@github.com/aryakarnafipro-cyber/core.git"
-          git push fork musimax --force-with-lease
+          git remote set-url origin "https://x-access-token:${CORE_PUSH_TOKEN}@github.com/aryakarnafipro-cyber/core.git"
+          git push origin musimax --force-with-lease
           cd ..
 
           # 2. Merge upstream dev into musimax.
+          BEFORE_MERGE=$(git rev-parse HEAD)
           if ! git merge upstream/dev --no-edit; then
             git merge --abort || true
             fail "Merging maxrave-dev/SimpMusic dev into musimax conflicted."
@@ -73,7 +74,13 @@ jobs:
           #    pin it back to our rebased musimax branch.
           (cd core && git checkout musimax)
           git add core
-          git commit --amend --no-edit || true
+          if ! git diff --cached --quiet; then
+            if [ "$(git rev-parse HEAD)" != "$BEFORE_MERGE" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+              git commit --amend --no-edit
+            else
+              git commit -m "Sync core submodule with upstream"
+            fi
+          fi
 
           git push origin musimax
           echo "Pushed merged musimax; the build workflow now runs."

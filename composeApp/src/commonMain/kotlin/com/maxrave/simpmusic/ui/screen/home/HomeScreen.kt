@@ -812,20 +812,22 @@ fun HomeScreen(
                         state = scrollState,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-itemsIndexed(homeShelves, key = { _, item ->
+                        itemsIndexed(homeShelves, key = { _, item ->
                             item.hashCode().toString() + (mainHomeThumbnail ?: "nothumb")
                         }) { index, item ->
-                        // MusiMax: the mix row sits right under the hero shelf — Persian hub,
-                        // daily and AI cards that play a shuffled queue of search results.
-                        if (index == 1) {
-                            val mixState by viewModel.mixState.collectAsStateWithLifecycle()
-                            MusiMaxMixRow(
-                                mixState = mixState,
-                                onPlay = viewModel::playMix,
-                                onAiRequest = viewModel::playAiMix,
-                            )
-                        }
-                        Box {
+                            Column {
+                                // MusiMax: the mix row sits right under the hero shelf — Persian hub,
+                                // daily and AI cards that play a shuffled queue of search results.
+                                if (index == 1) {
+                                    val mixState by viewModel.mixState.collectAsStateWithLifecycle()
+                                    MusiMaxMixRow(
+                                        mixState = mixState,
+                                        onPlay = viewModel::playMix,
+                                        onAiRequest = viewModel::playAiMix,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                Box {
                                 if (index == 0) {
                                     Box(
                                         modifier =
@@ -956,6 +958,17 @@ itemsIndexed(homeShelves, key = { _, item ->
                                         )
                                     }
                                 }
+                                }
+                            }
+                        }
+                        if (homeShelves.size == 1) {
+                            item(key = "musimax_mix_row") {
+                                val mixState by viewModel.mixState.collectAsStateWithLifecycle()
+                                MusiMaxMixRow(
+                                    mixState = mixState,
+                                    onPlay = viewModel::playMix,
+                                    onAiRequest = viewModel::playAiMix,
+                                )
                             }
                         }
                         item {
@@ -1758,10 +1771,11 @@ fun MusiMaxMixRow(
             text = stringResource(Res.string.musimax_mix),
             style = typo().titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
         )
+        val isBusy = mixState is MixState.Loading
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 8.dp),
+            contentPadding = PaddingValues(horizontal = 15.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(cards, key = { it.title }) { card ->
@@ -1769,6 +1783,7 @@ fun MusiMaxMixRow(
                 MixCardItem(
                     card = card,
                     loading = loading,
+                    enabled = !isBusy,
                     onClick = {
                         if (card.isAi) {
                             showAiDialog = true
@@ -1827,6 +1842,7 @@ fun MusiMaxMixRow(
 private fun MixCardItem(
     card: MixCard,
     loading: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
@@ -1843,7 +1859,7 @@ private fun MixCardItem(
                         ),
                     ),
                 )
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(12.dp),
     ) {
         Text(

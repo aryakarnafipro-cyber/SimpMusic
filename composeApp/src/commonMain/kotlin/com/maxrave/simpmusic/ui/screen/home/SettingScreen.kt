@@ -517,6 +517,7 @@ import simpmusic.composeapp.generated.resources.proxy_source
 import simpmusic.composeapp.generated.resources.proxy_source_bad_url
 import simpmusic.composeapp.generated.resources.proxy_source_description
 import simpmusic.composeapp.generated.resources.proxy_source_empty
+import simpmusic.composeapp.generated.resources.proxy_source_failed
 import simpmusic.composeapp.generated.resources.proxy_source_fetch_failed
 import simpmusic.composeapp.generated.resources.proxy_source_load
 import simpmusic.composeapp.generated.resources.proxy_source_ms
@@ -3677,11 +3678,14 @@ fun SettingScreen(
         ProxySourceDialog(
             sourceUrl = proxySourceUrl,
             state = proxySourceState,
-            onUrlChange = viewModel::setProxySourceUrl,
             onLoad = viewModel::loadProxySource,
             onTestAll = viewModel::testAllProxyCandidates,
             onTestOne = viewModel::testProxyCandidate,
-            onSelect = viewModel::selectProxyCandidate,
+            onSelect = { index ->
+                viewModel.selectProxyCandidate(index)
+                viewModel.dismissProxySource()
+                showProxySourceDialog = false
+            },
             onDismiss = {
                 viewModel.dismissProxySource()
                 showProxySourceDialog = false
@@ -4278,13 +4282,18 @@ private fun AiModelPickerDialog(
 private fun ProxySourceDialog(
     sourceUrl: String,
     state: ProxySourceState,
-    onUrlChange: (String) -> Unit,
-    onLoad: () -> Unit,
+    onLoad: (String) -> Unit,
     onTestAll: () -> Unit,
     onTestOne: (Int) -> Unit,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var urlInput by rememberSaveable { mutableStateOf(sourceUrl) }
+    LaunchedEffect(sourceUrl) {
+        if (urlInput.isEmpty() && sourceUrl.isNotEmpty()) {
+            urlInput = sourceUrl
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -4297,8 +4306,8 @@ private fun ProxySourceDialog(
                     style = typo().bodySmall,
                 )
                 TextField(
-                    value = sourceUrl,
-                    onValueChange = onUrlChange,
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
                     label = { Text(text = stringResource(Res.string.proxy_source_url)) },
                     placeholder = { Text(text = "https://…/proxies.txt") },
                     singleLine = true,
@@ -4308,7 +4317,7 @@ private fun ProxySourceDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(onClick = onLoad, enabled = sourceUrl.isNotBlank()) {
+                    TextButton(onClick = { onLoad(urlInput) }, enabled = urlInput.isNotBlank()) {
                         Text(text = stringResource(Res.string.proxy_source_load))
                     }
                 }
@@ -4404,6 +4413,7 @@ private fun ProxySourceRow(
                 when {
                     candidate.testing -> stringResource(Res.string.proxy_source_testing)
                     candidate.latencyMs != null -> stringResource(Res.string.proxy_source_ms, candidate.latencyMs.toString())
+                    candidate.tested -> stringResource(Res.string.proxy_source_failed)
                     else -> null
                 }
             if (latencyText != null) {
@@ -4412,8 +4422,9 @@ private fun ProxySourceRow(
                     style = typo().bodySmall,
                     color =
                         when {
-                            candidate.latencyMs == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.primary
+                            candidate.testing -> MaterialTheme.colorScheme.onSurfaceVariant
+                            candidate.latencyMs != null -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.error
                         },
                 )
             }
