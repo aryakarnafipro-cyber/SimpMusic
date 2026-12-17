@@ -2,6 +2,7 @@ package com.maxrave.simpmusic.expect.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +11,8 @@ import android.webkit.HttpAuthHandler
 import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.TextView
@@ -34,12 +37,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewOutcomeReceiver
 import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.WebViewStartUpResult
 import androidx.webkit.WebViewStartupException
+import com.maxrave.common.Config
 import com.maxrave.ktorext.network.AppNetwork
 import com.maxrave.ktorext.network.ProxyKind
 import com.maxrave.logger.Logger
@@ -74,6 +80,13 @@ actual fun PlatformWebView(
     // Once per visit: Retry rebuilds the WebView, and clearing again would drop a sign-in that
     // finished before the renderer was killed.
     val cookiesCleared = remember { AtomicBoolean(false) }
+    // Google's mobile WebView UA sends post-login traffic to the YouTube Music Play Store page
+    // (or market:// / intent://). Desktop Chrome keeps the flow on music.youtube.com so cookies
+    // can be captured in-app.
+    val youtubeLogin =
+        initUrl.contains("ServiceLogin", ignoreCase = true) ||
+            initUrl.contains("music.youtube.com", ignoreCase = true) ||
+            initUrl.contains("youtube.com/signin", ignoreCase = true)
     Box {
         ManagedWebView { onRendererGone ->
             layoutParams =
@@ -83,6 +96,17 @@ actual fun PlatformWebView(
                 )
             webViewClient =
                 object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): Boolean = blockStoreRedirect(view, request.url, youtubeLogin)
+
+                    @Deprecated("Deprecated in Java")
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        url: String,
+                    ): Boolean = blockStoreRedirect(view, Uri.parse(url), youtubeLogin)
+
                     override fun onPageFinished(
                         view: WebView?,
                         url: String?,
@@ -108,6 +132,9 @@ actual fun PlatformWebView(
                 }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            if (youtubeLogin) {
+                applyDesktopChromeIdentity(settings)
+            }
 
             // Runs inside the factory, so after ManagedWebView's startup has finished.
             if (clearCookies && cookiesCleared.compareAndSet(false, true)) {
@@ -180,6 +207,83 @@ actual fun DiscordWebView(
         }
         aboveContent()
     }
+}
+
+/**
+ * Blocks Play Store / app-install redirects that steal the YouTube login WebView. When the blocked
+ * URL is a store page during YouTube sign-in, load music.youtube.com so the session cookies can be
+ * read. Non-https schemes (market://, intent://) never leave the WebView.
+ */
+private fun blockStoreRedirect(
+    view: WebView,
+    uri: Uri?,
+    youtubeLogin: Boolean,
+): Boolean {
+    if (uri == null) return false
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    val host = uri.host?.lowercase().orEmpty()
+    val isStore =
+        scheme == "market" ||
+            scheme == "intent" ||
+            host == "play.google.com" ||
+            host.endsWith(".play.google.com")
+    if (!isStore) return false
+    Logger.w("PlatformWebView", "Blocked store redirect during login: $uri")
+    if (youtubeLogin) {
+        view.loadUrl(Config.YOUTUBE_MUSIC_MAIN_URL)
+    }
+    return true
+}
+
+/**
+ * Desktop Chrome UA (+ client hints). Mobile WebView identity is what makes Google bounce a
+ * finished sign-in onto the YouTube Music listing on Play; the UA string alone is not enough when
+ * sec-ch-ua-mobile still says ?1.
+ */
+private fun applyDesktopChromeIdentity(settings: WebSettings) {
+    val chromeVersion =
+        Regex("""Chrome/([\d.]+)""")
+            .find(settings.userAgentString.orEmpty())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?: "131.0.0.0"
+    settings.userAgentString =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/$chromeVersion Safari/537.36"
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+    runCatching {
+        val major = chromeVersion.substringBefore('.')
+        fun brand(
+            name: String,
+            majorVersion: String,
+            full: String,
+        ) = UserAgentMetadata.BrandVersion
+            .Builder()
+            .setBrand(name)
+            .setMajorVersion(majorVersion)
+            .setFullVersion(full)
+            .build()
+        WebSettingsCompat.setUserAgentMetadata(
+            settings,
+            UserAgentMetadata
+                .Builder()
+                .setBrandVersionList(
+                    listOf(
+                        brand("Chromium", major, chromeVersion),
+                        brand("Google Chrome", major, chromeVersion),
+                        brand("Not:A-Brand", "99", "99.0.0.0"),
+                    ),
+                ).setFullVersion(chromeVersion)
+                .setPlatform("Windows")
+                .setPlatformVersion("15.0.0")
+                .setArchitecture("x86")
+                .setBitness(64)
+                .setMobile(false)
+                .setModel("")
+                .setFormFactors(listOf(UserAgentMetadata.FORM_FACTOR_DESKTOP))
+                .build(),
+        )
+    }.onFailure { Logger.w("PlatformWebView", "Could not set desktop UA metadata: ${it.message}") }
 }
 
 /**

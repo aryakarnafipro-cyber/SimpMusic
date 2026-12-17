@@ -117,6 +117,7 @@ fun LoginScreen(
     var devLoginSheet by rememberSaveable {
         mutableStateOf(false)
     }
+    var youtubeLoginHandled by rememberSaveable { mutableStateOf(false) }
 
     val state = rememberWebViewState()
     // Resolve the Desktop-only dependency only on Desktop. Android keeps its existing WebView.
@@ -231,11 +232,18 @@ fun LoginScreen(
                         clearCookies = true,
                     ) { url ->
                         Logger.d("LogInScreen", "Current URL: $url")
-                        if (url == Config.YOUTUBE_MUSIC_MAIN_URL) {
+                        // Accept any music.youtube.com landing (trailing slash, locale, query) —
+                        // an exact match on the bare home URL misses real post-login redirects.
+                        val onMusicYoutube =
+                            url.startsWith("https://music.youtube.com") ||
+                                url.startsWith("https://www.music.youtube.com")
+                        if (onMusicYoutube && !youtubeLoginHandled) {
+                            youtubeLoginHandled = true
                             coroutineScope.launch {
+                                val cookieUrl = Config.YOUTUBE_MUSIC_MAIN_URL
                                 val success =
                                     createWebViewCookieManager()
-                                        .getCookie(url)
+                                        .getCookie(cookieUrl)
                                         .takeIf {
                                             it.isNotEmpty()
                                         }?.let {
@@ -248,6 +256,7 @@ fun LoginScreen(
                                     viewModel.makeToast(getString(Res.string.login_success))
                                     navController.navigateUp()
                                 } else {
+                                    youtubeLoginHandled = false
                                     viewModel.makeToast(getString(Res.string.login_failed))
                                 }
                             }
