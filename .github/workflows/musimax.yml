@@ -58,9 +58,11 @@ jobs:
           APKSIGNER="$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner"
           OUT_DIR="androidApp/build/outputs/apk/release"
           mkdir -p signed
+          VERSION=$(grep '^version-name' gradle/libs.versions.toml | cut -d'"' -f2)
           for APK in $(find "$OUT_DIR" -name "*.apk"); do
             BASE=$(basename "$APK")
-            CLEAN_NAME="MusiMax-$(echo "$BASE" | sed 's/-unsigned//' | sed 's/^app-//')"
+            ABI=$(echo "$BASE" | sed -E 's/.*-(arm64-v8a|armeabi-v7a|x86_64|universal).*/\1/')
+            CLEAN_NAME="MusiMax-${VERSION}-${ABI}.apk"
             echo "Signing $BASE -> $CLEAN_NAME"
             "$ZIPALIGN" -f 4 "$APK" "signed/aligned-$BASE"
             "$APKSIGNER" sign \
